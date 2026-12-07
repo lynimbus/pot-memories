@@ -46,7 +46,9 @@ import { ControlServer } from "./control.ts";
 import { type BotDefinition, type BotPaths, botPaths } from "./definition.ts";
 import { describeMachine } from "./machine.ts";
 import { countMemoryChange, listMemoryFiles, loadIndex, memoryProgress, recordMemoryChange, settleMemory } from "./memory.ts";
+import { SqliteFtsColdStore } from "../memory/cold.ts";
 import { loadHotMemory } from "../memory/hot.ts";
+import { createRecallTool } from "../memory/tool.ts";
 import { notedModels } from "./model-notes.ts";
 import {
   childMemorySection,
@@ -214,6 +216,8 @@ export class Bot implements WakeTarget {
   readonly #pages: BotPages;
   /** The notes of what the memory passes changed, which the next wake that goes out takes. */
   readonly #notes: MemoryNote[];
+  /** Cold-history FTS5 store behind the recall tool. */
+  readonly #cold: SqliteFtsColdStore;
   /** The scopes of the bot's commands, on Linux with a systemd user manager. */
   readonly #scopes: CommandScopes | undefined;
   /** What the bot's commands left running when this gateway started, which the next wake that goes out takes. */
@@ -270,6 +274,7 @@ export class Bot implements WakeTarget {
     pages: BotPages;
     judge: Judge | undefined;
     notes: MemoryNote[];
+    cold: SqliteFtsColdStore;
     scopes: CommandScopes | undefined;
     left: string | undefined;
   }) {
@@ -289,6 +294,7 @@ export class Bot implements WakeTarget {
     this.#agent = init.agent;
     this.#pages = init.pages;
     this.#notes = init.notes;
+    this.#cold = init.cold;
     this.#scopes = init.scopes;
     this.#left = init.left;
     this.#judge = init.judge;
@@ -421,6 +427,12 @@ export class Bot implements WakeTarget {
       print,
     });
     const timers = gateway.timers;
+    const coldStore = new SqliteFtsColdStore(sql, { defaultLimit: definition.settings.memoryCold.defaultLimit });
+    if (definition.settings.memoryCold.enabled !== false) await coldStore.init();
+    const recallTool = createRecallTool(coldStore, {
+      isEnabled: () => settings().memoryCold.enabled !== false,
+      defaultLimit: () => settings().memoryCold.defaultLimit ?? 10,
+    });
     // The look, once per bot: a bot or person that changes or removes it keeps it that way.
     if (!(await sql.get("SELECT 1 AS x FROM bot_state WHERE key = 'look_added'"))) {
       if (!(await timers.routines()).routines.some((routine) => routine.name === LOOK.name)) await timers.addRoutine(LOOK);
@@ -587,6 +599,7 @@ export class Bot implements WakeTarget {
       },
       codemode,
       mcp,
+      extraTools: [recallTool],
       telemetry: gateway.telemetry,
       log: print,
     }).catch(async (error: unknown) => {
@@ -596,7 +609,7 @@ export class Bot implements WakeTarget {
     });
     opened(agent);
 
-    bot = new Bot({ id, paths, definition, env, print, sql, gateway, timers, agent, pages, judge, notes, scopes, left });
+    bot = new Bot({ id, paths, definition, env, print, sql, gateway, timers, agent, pages, judge, notes, cold: coldStore, scopes, left });
     // Crash tests: with one of these files in the bot folder, the process dies at that point, once.
     const crashTest = (file: string, message: string, key: string) => (id: string) => {
       if (!CRASH_TESTS || !existsSync(file)) return;
@@ -751,6 +764,7 @@ export class Bot implements WakeTarget {
     }
     this.#definition = next;
     if (before.judge !== next.judge) this.#judge = createJudge(next.judge, this.#env.models, () => this.#definition.model);
+    if (next.settings.memoryCold.enabled !== false && before.settings.memoryCold.enabled === false) await this.#cold.init();
     this.#print("definition applied", { name: next.name, model: next.model, judge: next.judge, channels: next.channels.map((channel) => channel.id) });
   }
 

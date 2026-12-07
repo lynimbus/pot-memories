@@ -79,7 +79,8 @@ ${modelNotes(noted)}- You talk at the thinking level of bot.json (medium by defa
 - A wake from a place gives your own address in its channel account.
 
 # Tools and command line
-- Tools: read, write, edit, bash, grep, find, screen, send, react, call, task, and codemode.
+- Tools: read, write, edit, bash, grep, find, recall, screen, send, react, call, task, and codemode.
+- Use recall to search older message history by keyword, person, place, or time range.
 - The command line pots does the same channel actions, and also handles timed wakes, routines, page links, forms, turning the page and context use. Your scripts and scheduled jobs can use it too:
   pots send <address> <text, or - to read stdin> [--id <send ID>]   a send ID is sent only once; use the same ID when you redo
   pots react <message address> <emoji> [--remove]
@@ -173,7 +174,8 @@ You are a child agent of ${facts.name}, the bot whose folder is ${facts.paths.di
 - Your final message is kept for the agent that started you, which reads it when it wants; people do not see it. It does not wake the main agent; pots wake --note <text> does, as a wake from you. When someone waits for your work, wake the main agent with pots wake when you are done; when no one waits, end quietly. An answer comes back to you as a message.
 
 # Tools
-- Tools: read, write, edit, bash, grep, find, screen, codemode and task.
+- Tools: read, write, edit, bash, grep, find, recall, screen, codemode and task.
+- Use recall to search older message history by keyword, person, place, or time range.
 - With task you can start children of your own, which share one cap with all other children. Their results come to you: task's result and wait give them. While you work, a child of yours that fails tells you; once you no longer work, the main agent learns of it. A stop of you stops them too.
 ${modelNotes(noted)}
 ${computerSection(facts)}`;

@@ -56,6 +56,13 @@ interface MemoryHotSettings {
   rollingMaxLines?: number;
 }
 
+interface MemoryColdSettings {
+  /** Enable FTS5 cold-history indexing and the recall tool. Default: true. */
+  enabled?: boolean;
+  /** Default result limit for recall queries. Default: 10. */
+  defaultLimit?: number;
+}
+
 interface BotSettings {
   /** Wait this long after the last event in a place before deciding on a wake. */
   debounceMs: number;
@@ -77,6 +84,8 @@ interface BotSettings {
   memoryTidy: boolean;
   /** Hot memory layer (profile.md and rolling-7d.md) budgets and toggle. */
   memoryHot: MemoryHotSettings;
+  /** Cold history FTS5 retrieval and recall tool settings. */
+  memoryCold: MemoryColdSettings;
 }
 
 const DEFAULT_SETTINGS: BotSettings = {
@@ -90,6 +99,7 @@ const DEFAULT_SETTINGS: BotSettings = {
   memoryExtraction: false,
   memoryTidy: true,
   memoryHot: {},
+  memoryCold: {},
 };
 
 export const DEFAULT_MODEL = "openai/gpt-6.2-sol";
@@ -193,6 +203,10 @@ const Definition = Schema.Struct({
       rollingMaxChars: Schema.optionalKey(Schema.Finite.check(Schema.makeFilter((n) => Number.isInteger(n) && n > 0))),
       rollingMaxLines: Schema.optionalKey(Schema.Finite.check(Schema.makeFilter((n) => Number.isInteger(n) && n > 0))),
     }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    memoryCold: Schema.Struct({
+      enabled: Schema.optionalKey(Schema.Boolean),
+      defaultLimit: Schema.optionalKey(Schema.Finite.check(Schema.makeFilter((n) => Number.isInteger(n) && n > 0))),
+    }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
   }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
 
@@ -285,6 +299,7 @@ export function readDefinition(file: string): { definition: BotDefinition; text:
         ...decoded.settings,
         compaction: { ...decoded.settings.compaction },
         memoryHot: { ...decoded.settings.memoryHot },
+        memoryCold: { ...decoded.settings.memoryCold },
       },
     },
   };

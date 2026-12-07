@@ -214,6 +214,8 @@ export interface AgentOptions {
   refreshPinned?: () => Promise<void>;
   /** The memory's extraction after each run of the main conversation, its tidy and the age note; without it, there are none. */
   memory?: MemoryHost;
+  /** Additional read/utility tools registered into the shared coding-tools extension (available to main agent and children). */
+  extraTools?: readonly ToolRegistration[];
   /**
    * A host's policy, asked before every tool call of the main agent and its children, also of a codemode script's calls:
    * pi-durable's beforeTool. It lets the call run (undefined), changes its arguments, refuses it before it runs
@@ -650,6 +652,7 @@ export class Agent {
         timed(defineTool({ ...createBashTool(), execute: async (args, api, call) => createBashTool({ prepare: environment(await childEnv(api.conversationId, () => api.snapshot(Children, ROOT_CONVERSATION_ID, call))) }).execute(args, api, call) })),
         searchTool(createGrepToolDefinition(options.workspace)),
         searchTool(createFindToolDefinition(options.workspace)),
+        ...(options.extraTools ?? []),
       ],
       // Every agent has these tools, so every tool call and result of every agent, also of a codemode script's calls,
       // passes here: the host's tool policy before the call, the secrets after it, and the count of memory changes.
