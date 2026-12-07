@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { today } from "../bot/memory.ts";
 
 // Hot memory layer: two pinned markdown files loaded silently at the start of each page / child conversation:
 // - profile.md in POTS_HOME/memory/ (shared across all bots): stable user facts, capped at 2800 chars / 80 lines.
@@ -82,9 +81,14 @@ export function parseRollingSections(text: string): Map<string, string[]> {
   return sections;
 }
 
+function formatDay(now: Date): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+}
+
 function cutoffDay(days: number, now: Date): string {
   const windowDays = Math.max(1, Math.floor(days));
-  return today(new Date(now.getTime() - (windowDays - 1) * DAY_MS));
+  return formatDay(new Date(now.getTime() - (windowDays - 1) * DAY_MS));
 }
 
 function formatRollingSections(sections: ReadonlyMap<string, readonly string[]>, days: number, maxChars: number, maxLines: number, now: Date): string {
