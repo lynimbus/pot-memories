@@ -47,7 +47,8 @@ import { type BotDefinition, type BotPaths, botPaths } from "./definition.ts";
 import { describeMachine } from "./machine.ts";
 import { countMemoryChange, listMemoryFiles, loadIndex, memoryProgress, recordMemoryChange, settleMemory } from "./memory.ts";
 import { SqliteFtsColdStore } from "../memory/cold.ts";
-import { loadHotMemory } from "../memory/hot.ts";
+import { DEFAULT_DISTILL_INTERVAL_HOURS, DEFAULT_DISTILL_MIN_MESSAGES, DistillScheduler } from "../memory/distill.ts";
+import { HOT_MEMORY_FILES, loadHotMemory } from "../memory/hot.ts";
 import { createRecallTool } from "../memory/tool.ts";
 import { notedModels } from "./model-notes.ts";
 import {
@@ -218,6 +219,8 @@ export class Bot implements WakeTarget {
   readonly #notes: MemoryNote[];
   /** Cold-history FTS5 store behind the recall tool. */
   readonly #cold: SqliteFtsColdStore;
+  /** In-process persistent scheduler for background hot-memory distillation. */
+  readonly #distill: DistillScheduler;
   /** The scopes of the bot's commands, on Linux with a systemd user manager. */
   readonly #scopes: CommandScopes | undefined;
   /** What the bot's commands left running when this gateway started, which the next wake that goes out takes. */
@@ -275,6 +278,7 @@ export class Bot implements WakeTarget {
     judge: Judge | undefined;
     notes: MemoryNote[];
     cold: SqliteFtsColdStore;
+    distill: DistillScheduler;
     scopes: CommandScopes | undefined;
     left: string | undefined;
   }) {
@@ -295,6 +299,7 @@ export class Bot implements WakeTarget {
     this.#pages = init.pages;
     this.#notes = init.notes;
     this.#cold = init.cold;
+    this.#distill = init.distill;
     this.#scopes = init.scopes;
     this.#left = init.left;
     this.#judge = init.judge;
@@ -307,7 +312,10 @@ export class Bot implements WakeTarget {
     // The run the last process left unfinished, so its end is seen too.
     let working: readonly string[] = this.#agent.runInputs ?? [];
     this.#agent.onRunChange((inputs) => {
-      if (!inputs) this.#touched.clear();
+      if (!inputs) {
+        this.#touched.clear();
+        this.#distill.nudge();
+      }
       this.#print(inputs ? "agent working" : "agent idle", inputs ? { inputs } : {});
       this.#followRun(inputs);
       // A run grows by the inputs that come while it works, and it ended when its first input changes: pi-durable can
@@ -507,6 +515,25 @@ export class Bot implements WakeTarget {
     const hot = () => loadHotMemory(folders, settings().memoryHot);
     /** The notes of what the memory passes changed, for the next wake: in the process, as in Claude Code. */
     const notes: MemoryNote[] = [];
+    const distill = new DistillScheduler({
+      sql,
+      models: env.models,
+      folders,
+      getConfig: () => {
+        const s = settings();
+        return {
+          enabled: s.memoryDistill.enabled ?? false,
+          autoMemory: s.autoMemory,
+          model: s.memoryDistill.model ?? current().model,
+          intervalHours: s.memoryDistill.intervalHours ?? DEFAULT_DISTILL_INTERVAL_HOURS,
+          minMessages: s.memoryDistill.minMessages ?? DEFAULT_DISTILL_MIN_MESSAGES,
+          autoSchedule: s.memoryDistill.autoSchedule ?? true,
+          hot: s.memoryHot,
+        };
+      },
+      onNote: (note) => notes.push(note),
+      log: print,
+    });
     const agent = await Agent.open({
       database: sql,
       secrets,
@@ -609,7 +636,7 @@ export class Bot implements WakeTarget {
     });
     opened(agent);
 
-    bot = new Bot({ id, paths, definition, env, print, sql, gateway, timers, agent, pages, judge, notes, cold: coldStore, scopes, left });
+    bot = new Bot({ id, paths, definition, env, print, sql, gateway, timers, agent, pages, judge, notes, cold: coldStore, distill, scopes, left });
     // Crash tests: with one of these files in the bot folder, the process dies at that point, once.
     const crashTest = (file: string, message: string, key: string) => (id: string) => {
       if (!CRASH_TESTS || !existsSync(file)) return;
@@ -690,7 +717,9 @@ export class Bot implements WakeTarget {
       await bot.#control.start();
       env.pages.register(pages);
       pages.startCleanup();
+      bot.#distill.start();
     } catch (error) {
+      await bot.#distill.stop().catch(() => {});
       bot.#working.close();
       await timers.stop();
       await gateway.stop();
@@ -715,6 +744,7 @@ export class Bot implements WakeTarget {
     // The commands that the routines and the agent interrupt as they stop are those the bot was waiting on.
     this.#scopes?.close();
     try {
+      await this.#distill.stop();
       await this.#pages.stopCleanup();
       await this.#pages.desktop.stop();
       this.#pages.login.stop();
@@ -765,6 +795,7 @@ export class Bot implements WakeTarget {
     this.#definition = next;
     if (before.judge !== next.judge) this.#judge = createJudge(next.judge, this.#env.models, () => this.#definition.model);
     if (next.settings.memoryCold.enabled !== false && before.settings.memoryCold.enabled === false) await this.#cold.init();
+    this.#distill.reconfigure();
     this.#print("definition applied", { name: next.name, model: next.model, judge: next.judge, channels: next.channels.map((channel) => channel.id) });
   }
 
@@ -879,7 +910,8 @@ export class Bot implements WakeTarget {
     }
     if (notes.length > 0) {
       const read = await this.#agent.readFiles().catch(() => new Set<string>());
-      const stale = (paths: readonly string[]) => paths.filter((path) => basename(path) === "MEMORY.md" || read.has(path));
+      const stale = (paths: readonly string[]) =>
+        paths.filter((path) => basename(path) === "MEMORY.md" || HOT_MEMORY_FILES.has(basename(path)) || read.has(path));
       text = [text, ...notes.map((note) => renderMemoryNote(note, stale([...note.written, ...note.deleted])))].join("\n\n");
     }
     let submitted;
@@ -1322,6 +1354,8 @@ export class Bot implements WakeTarget {
         return { ...status, cache, text: `${renderContext(status)}\n${renderCacheUse(cache)}` };
       },
       "POST /turn-page": async (body: Record<string, unknown>) => this.turnPage(text(body.note, "note")),
+      "POST /memory/distill": async (body: Record<string, unknown>) =>
+        this.#distill.runManual({ ...(optional(body.model) ? { model: optional(body.model)! } : {}) }),
       "GET /children": async () => {
         const children = await this.#agent.childrenNow();
         const now = Date.now();

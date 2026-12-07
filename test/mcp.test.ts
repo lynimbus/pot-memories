@@ -44,9 +44,9 @@ function png(width: number, height: number): Buffer {
 }
 /** A script that gives the model an image wider than models take: pi's default limit is 2000 pixels. */
 const WIDE_IMAGE = `image("data:image/png;base64,${png(3000, 30).toString("base64")}");\nreturn "here it is";`;
-const MAIN_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "send", "react", "call", "screen", "task", "codemode"];
+const MAIN_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "recall", "send", "react", "call", "screen", "task", "codemode"];
 // A child has the main agent's extensions with its own added last: its screen comes after codemode.
-const CHILD_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "task", "codemode", "screen"];
+const CHILD_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "recall", "task", "codemode", "screen"];
 
 let model: FakeModel;
 let gateway: TestGateway;

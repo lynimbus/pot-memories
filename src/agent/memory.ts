@@ -64,7 +64,7 @@ export interface MemoryNote {
   summary?: string;
 }
 
-export type MemorySource = "extract" | "tidy";
+export type MemorySource = "extract" | "tidy" | "distill";
 
 /** How a pass or a tidy ended: how the progress moves, in one transaction with the change its fork made. */
 export interface MemorySettle {

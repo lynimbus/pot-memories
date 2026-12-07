@@ -56,6 +56,19 @@ interface MemoryHotSettings {
   rollingMaxLines?: number;
 }
 
+interface MemoryDistillSettings {
+  /** Enable automatic background distillation into profile.md and rolling-7d.md. Default: false. */
+  enabled?: boolean;
+  /** Lightweight model "provider/modelId" for distillation; defaults to the bot's model. */
+  model?: string;
+  /** Minimum hours between scheduled distillations. Default: 24. */
+  intervalHours?: number;
+  /** Minimum new non-deleted messages before scheduled distillation triggers. Default: 20. */
+  minMessages?: number;
+  /** Enable in-process persistent catch-up & periodic scheduling. Default: true when enabled. */
+  autoSchedule?: boolean;
+}
+
 interface MemoryColdSettings {
   /** Enable FTS5 cold-history indexing and the recall tool. Default: true. */
   enabled?: boolean;
@@ -84,6 +97,8 @@ interface BotSettings {
   memoryTidy: boolean;
   /** Hot memory layer (profile.md and rolling-7d.md) budgets and toggle. */
   memoryHot: MemoryHotSettings;
+  /** Background incremental distillation settings. */
+  memoryDistill: MemoryDistillSettings;
   /** Cold history FTS5 retrieval and recall tool settings. */
   memoryCold: MemoryColdSettings;
 }
@@ -99,6 +114,7 @@ const DEFAULT_SETTINGS: BotSettings = {
   memoryExtraction: false,
   memoryTidy: true,
   memoryHot: {},
+  memoryDistill: {},
   memoryCold: {},
 };
 
@@ -203,6 +219,13 @@ const Definition = Schema.Struct({
       rollingMaxChars: Schema.optionalKey(Schema.Finite.check(Schema.makeFilter((n) => Number.isInteger(n) && n > 0))),
       rollingMaxLines: Schema.optionalKey(Schema.Finite.check(Schema.makeFilter((n) => Number.isInteger(n) && n > 0))),
     }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    memoryDistill: Schema.Struct({
+      enabled: Schema.optionalKey(Schema.Boolean),
+      model: Schema.optionalKey(Schema.String.check(Schema.isPattern(PROVIDER_MODEL))),
+      intervalHours: Schema.optionalKey(Schema.Finite.check(Schema.makeFilter((n) => n > 0))),
+      minMessages: Schema.optionalKey(Schema.Finite.check(Schema.makeFilter((n) => Number.isInteger(n) && n >= 0))),
+      autoSchedule: Schema.optionalKey(Schema.Boolean),
+    }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     memoryCold: Schema.Struct({
       enabled: Schema.optionalKey(Schema.Boolean),
       defaultLimit: Schema.optionalKey(Schema.Finite.check(Schema.makeFilter((n) => Number.isInteger(n) && n > 0))),
@@ -299,6 +322,7 @@ export function readDefinition(file: string): { definition: BotDefinition; text:
         ...decoded.settings,
         compaction: { ...decoded.settings.compaction },
         memoryHot: { ...decoded.settings.memoryHot },
+        memoryDistill: { ...decoded.settings.memoryDistill },
         memoryCold: { ...decoded.settings.memoryCold },
       },
     },

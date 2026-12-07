@@ -163,7 +163,7 @@ describe("children", { timeout: 90_000 }, () => {
     const child = model.requests.find(isChild)!;
     expect(child.messages.map((message) => message.role)).toEqual(["user"]);
     expect(child.messages[0]!.content).toBe("[brief from the main agent; you are child c1]\nfind the answer");
-    expect(child.tools).toEqual(["read", "write", "edit", "bash", "grep", "find", "task", "codemode", "screen"]);
+    expect(child.tools).toEqual(["read", "write", "edit", "bash", "grep", "find", "recall", "task", "codemode", "screen"]);
     expect(child.system).not.toMatch(/pots send|pots react|pots call|ask-secret/);
     expect(await gateway.command("children")).toMatch(/^c1 "research": ended .* ago, waits for a message, for test:#general, thinking xhigh$/m);
     // The main agent's requests keep the provider's long prompt cache entry, as it is woken minutes to an hour apart; the

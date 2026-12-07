@@ -389,6 +389,17 @@ Answer with a short summary: what you deleted and corrected, and the memories th
  */
 export function renderMemoryNote(note: MemoryNote, inContext: readonly string[]): string {
   const changed = [...note.written, ...note.deleted];
+  if (note.source === "distill") {
+    const names = note.written.map((path) => basename(path)).join(", ") || "hot memory";
+    const lines = [`Background memory distillation updated ${names}.`];
+    if (changed.length > 0) lines.push(`Files changed: ${changed.join(", ")}`);
+    if (note.summary) lines.push(`Updates: ${note.summary}`);
+    if (inContext.length > 0) {
+      lines.push(`Your loaded copy of ${inContext.join(", ")} is now stale relative to disk — read it again if you need current contents (or it updates automatically after turn-page or compaction).`);
+    }
+    lines.push("This is ambient context — do not narrate it to people unless they ask or it is directly relevant to their request.");
+    return lines.join("\n");
+  }
   const memories = (paths: readonly string[]) => paths.filter((path) => basename(path) !== "MEMORY.md").length;
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   let summary: string;

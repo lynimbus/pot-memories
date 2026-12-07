@@ -222,7 +222,26 @@ const form = Command.make("form").pipe(
   Command.withSubcommands([formAdd, formList, formRemove]),
 );
 
-export const agentCommands = [send, react, call, wake, routine, form, context, turnPage, children] as const;
+const memoryDistill = Command.make(
+  "distill",
+  {
+    model: Flag.String("model").pipe(Flag.optional, Flag.withDescription('Model ("provider/modelId") to run this distillation with.')),
+    bot,
+  },
+  (input) =>
+    Effect.gen(function* () {
+      const id = yield* resolveBot(input.bot);
+      const body = Option.isSome(input.model) ? { model: input.model.value } : {};
+      yield* printResult(yield* control(id, "POST", "/memory/distill", body));
+    }),
+).pipe(Command.withDescription("Run incremental memory distillation now (updates profile.md and rolling-7d.md)."));
+
+const memory = Command.make("memory").pipe(
+  Command.withDescription("Memory management commands."),
+  Command.withSubcommands([memoryDistill]),
+);
+
+export const agentCommands = [send, react, call, wake, routine, form, context, turnPage, children, memory] as const;
 
 function duration(text: string) {
   const match = /^(\d+(?:\.\d+)?)(s|m|h|d)$/.exec(text.trim());
