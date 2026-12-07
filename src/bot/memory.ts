@@ -2,6 +2,7 @@ import { open, readdir, readFile, stat } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
 import type { MemoryFolders, MemoryProgress, MemorySettle, MemorySource } from "../agent/memory.ts";
 import type { Sql } from "../core/sql.ts";
+import { HOT_MEMORY_FILES } from "../memory/hot.ts";
 
 // The bot's memory: files. Each bot has its own folder, <bot folder>/memory/, and the bots of one POTS_HOME share one
 // more, POTS_HOME/memory/, for facts about the user. A memory is one markdown file with frontmatter (name, description,
@@ -9,6 +10,7 @@ import type { Sql } from "../core/sql.ts";
 // To forget a memory is to delete its file and its line. What the bot keeps about the memory passes is in bot_state.
 
 const INDEX = "MEMORY.md";
+const RESERVED_FILES = new Set([INDEX, ...HOT_MEMORY_FILES]);
 /** MEMORY.md is loaded up to this many lines and characters, as in Claude Code; the rest is cut with a warning. */
 const INDEX_LINES = 200;
 const INDEX_CHARS = 25_000;
@@ -169,7 +171,7 @@ async function memoryFiles(folder: string): Promise<MemoryFile[]> {
   const names = await readdir(folder, { recursive: true }).catch(() => [] as string[]);
   const files = await Promise.all(
     names
-      .filter((name) => name.endsWith(".md") && basename(name) !== INDEX)
+      .filter((name) => name.endsWith(".md") && !RESERVED_FILES.has(basename(name)))
       .map(async (name): Promise<MemoryFile | undefined> => {
         const path = join(folder, name);
         try {

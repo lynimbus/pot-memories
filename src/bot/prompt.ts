@@ -16,6 +16,7 @@ import type { BotPaths } from "./definition.ts";
 import type { Machine } from "./machine.ts";
 import { type LoadedIndex, today } from "./memory.ts";
 import { MODEL_NOTES_DATE, type NotedModel } from "./model-notes.ts";
+import { type HotMemory, renderHotBlocks } from "../memory/hot.ts";
 
 /** The page of Pots' docs, which the npm package ships, with the outage lines' keys and defaults. */
 const OUTAGE_DOC = fileURLToPath(new URL("../../docs/when-the-model-cannot-answer.md", import.meta.url));
@@ -274,9 +275,10 @@ const LIFETIMES = "notes.md is replaced each time the page turns. memory/ stays 
  * "feedback", bots wrote one remark down as a standing rule of their own, often credited to the wrong person (Colin,
  * 2026-11-26). Pinned: the indexes are as the page began.
  */
-export function memorySection(facts: PromptFacts, indexes: MemoryIndexes): string {
+export function memorySection(facts: PromptFacts, indexes: MemoryIndexes, hot?: HotMemory): string {
   const own = facts.paths.memory;
   const shared = facts.sharedMemory;
+  const hotBlocks = hot ? renderHotBlocks(hot, { own, shared }) : "";
   return `# Memory
 
 Your memory is at \`${own}/\`: one file per memory, and MEMORY.md, its index. The bots of this computer also share a memory at \`${shared}/\`, for facts about people that every bot needs, such as a name, a time zone or a language. Both folders exist.
@@ -304,18 +306,19 @@ MEMORY.md has one line per memory. The line states the fact in one sentence and 
 
 ${indexBlock(own, "your memory, as it was when this page began", indexes.own, "Your MEMORY.md is empty.", true)}${indexCheck(own, indexes.own)}
 
-${indexBlock(shared, "the memory every bot of this computer shares, as it was when this page began", indexes.shared, "This MEMORY.md is empty.", true)}${indexCheck(shared, indexes.shared)}`;
+${indexBlock(shared, "the memory every bot of this computer shares, as it was when this page began", indexes.shared, "This MEMORY.md is empty.", true)}${indexCheck(shared, indexes.shared)}${hotBlocks ? `\n\n${hotBlocks}` : ""}`;
 }
 
 /** A child's memory section: what memory is for, and both indexes as they were when the child started. */
-export function childMemorySection(facts: PromptFacts, indexes: MemoryIndexes): string {
+export function childMemorySection(facts: PromptFacts, indexes: MemoryIndexes, hot?: HotMemory): string {
+  const hotBlocks = hot ? renderHotBlocks(hot, { own: facts.paths.memory, shared: facts.sharedMemory }, true) : "";
   return `# Memory
 
 ${MEMORY_FOR} ${LIFETIMES} Lasting rules and preferences that people stated are in AGENTS.md, in their own words. A memory file's frontmatter can name its source. A memory was true when it was written; things may have changed since.
 
 ${indexBlock(facts.paths.memory, `the memory of ${facts.name}, as it was when you started`, indexes.own, "This MEMORY.md is empty.")}
 
-${indexBlock(facts.sharedMemory, "the memory every bot of this computer shares, as it was when you started", indexes.shared, "This MEMORY.md is empty.")}`;
+${indexBlock(facts.sharedMemory, "the memory every bot of this computer shares, as it was when you started", indexes.shared, "This MEMORY.md is empty.")}${hotBlocks ? `\n\n${hotBlocks}` : ""}`;
 }
 
 /**

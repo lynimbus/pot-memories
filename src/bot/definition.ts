@@ -46,6 +46,16 @@ export interface VncSetting {
   passwordFile?: string;
 }
 
+interface MemoryHotSettings {
+  /** Inject ~/.pots/memory/profile.md and <bot>/memory/rolling-7d.md into the pinned memory section. Default: true. */
+  enabled?: boolean;
+  profileMaxChars?: number;
+  profileMaxLines?: number;
+  rollingDays?: number;
+  rollingMaxChars?: number;
+  rollingMaxLines?: number;
+}
+
 interface BotSettings {
   /** Wait this long after the last event in a place before deciding on a wake. */
   debounceMs: number;
@@ -65,6 +75,8 @@ interface BotSettings {
   memoryExtraction: boolean;
   /** The tidy: at most once a day, after 5 memory changes, it deletes expired and duplicate memories, shortens long index lines and corrects contradictions. */
   memoryTidy: boolean;
+  /** Hot memory layer (profile.md and rolling-7d.md) budgets and toggle. */
+  memoryHot: MemoryHotSettings;
 }
 
 const DEFAULT_SETTINGS: BotSettings = {
@@ -77,6 +89,7 @@ const DEFAULT_SETTINGS: BotSettings = {
   autoMemory: true,
   memoryExtraction: false,
   memoryTidy: true,
+  memoryHot: {},
 };
 
 export const DEFAULT_MODEL = "openai/gpt-6.2-sol";
@@ -172,6 +185,14 @@ const Definition = Schema.Struct({
     autoMemory: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_SETTINGS.autoMemory))),
     memoryExtraction: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_SETTINGS.memoryExtraction))),
     memoryTidy: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_SETTINGS.memoryTidy))),
+    memoryHot: Schema.Struct({
+      enabled: Schema.optionalKey(Schema.Boolean),
+      profileMaxChars: Schema.optionalKey(Schema.Finite.check(Schema.makeFilter((n) => Number.isInteger(n) && n > 0))),
+      profileMaxLines: Schema.optionalKey(Schema.Finite.check(Schema.makeFilter((n) => Number.isInteger(n) && n > 0))),
+      rollingDays: Schema.optionalKey(Schema.Finite.check(Schema.makeFilter((n) => Number.isInteger(n) && n > 0))),
+      rollingMaxChars: Schema.optionalKey(Schema.Finite.check(Schema.makeFilter((n) => Number.isInteger(n) && n > 0))),
+      rollingMaxLines: Schema.optionalKey(Schema.Finite.check(Schema.makeFilter((n) => Number.isInteger(n) && n > 0))),
+    }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
   }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
 
@@ -260,7 +281,11 @@ export function readDefinition(file: string): { definition: BotDefinition; text:
       ...(decoded.screen === undefined ? {} : { screen: { ...decoded.screen } }),
       ...(decoded.vnc === undefined ? {} : { vnc: { port: decoded.vnc.port, ...(decoded.vnc.passwordFile === undefined ? {} : { passwordFile: decoded.vnc.passwordFile }) } }),
       ...(decoded.outage === undefined ? {} : { outage: { ...decoded.outage } as Partial<Record<OutageKey, string>> }),
-      settings: { ...decoded.settings, compaction: { ...decoded.settings.compaction } },
+      settings: {
+        ...decoded.settings,
+        compaction: { ...decoded.settings.compaction },
+        memoryHot: { ...decoded.settings.memoryHot },
+      },
     },
   };
 }

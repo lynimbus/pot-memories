@@ -46,6 +46,7 @@ import { ControlServer } from "./control.ts";
 import { type BotDefinition, type BotPaths, botPaths } from "./definition.ts";
 import { describeMachine } from "./machine.ts";
 import { countMemoryChange, listMemoryFiles, loadIndex, memoryProgress, recordMemoryChange, settleMemory } from "./memory.ts";
+import { loadHotMemory } from "../memory/hot.ts";
 import { notedModels } from "./model-notes.ts";
 import {
   childMemorySection,
@@ -491,6 +492,7 @@ export class Bot implements WakeTarget {
     const folders = { own: paths.memory, shared: MEMORY_DIR };
     const memoryOn = () => settings().autoMemory;
     const indexes = async () => ({ own: await loadIndex(folders.own), shared: await loadIndex(folders.shared) });
+    const hot = () => loadHotMemory(folders, settings().memoryHot);
     /** The notes of what the memory passes changed, for the next wake: in the process, as in Claude Code. */
     const notes: MemoryNote[] = [];
     const agent = await Agent.open({
@@ -537,7 +539,7 @@ export class Bot implements WakeTarget {
         codemodeSection,
         mcpServers,
         // Without the memory, no section: it is the last one, so the others stay where they are.
-        { name: "remembered", render: async () => (memoryOn() ? memorySection(facts(), await indexes()) : undefined), pin: true },
+        { name: "remembered", render: async () => (memoryOn() ? memorySection(facts(), await indexes(), await hot()) : undefined), pin: true },
       ],
       children: {
         max: () => settings().maxChildren,
@@ -552,7 +554,7 @@ export class Bot implements WakeTarget {
           skills,
           codemodeSection,
           mcpServers,
-          { name: "remembered", render: async () => (memoryOn() ? childMemorySection(facts(), await indexes()) : undefined), pin: true },
+          { name: "remembered", render: async () => (memoryOn() ? childMemorySection(facts(), await indexes(), await hot()) : undefined), pin: true },
         ],
         place: () => (bot ? bot.#currentPlace() : undefined),
         at: (place) => (bot ? bot.#currentAt(place) : undefined),
