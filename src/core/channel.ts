@@ -246,21 +246,41 @@ export interface ChannelRequest {
   readonly url: string;
 }
 
-/** The answer to a ChannelRequest: a JSON body, a plain text one, or none. */
+/** The answer to a ChannelRequest: a JSON body, a plain text one, raw bytes/text with custom headers, or none. */
 export interface ChannelResponse {
   readonly status: number;
+  readonly headers?: Readonly<Record<string, string>>;
   readonly body?: unknown;
   /** A plain text answer, for a platform that expects one, such as a webhook's challenge. */
   readonly text?: string;
+  /** Raw bytes or string (for static files or binary attachments), sent with headers. */
+  readonly raw?: Buffer | string;
+}
+
+/** A WebSocket connection handed to a local-only channel adapter. */
+export interface ChannelSocket {
+  send(data: string | Buffer): void;
+  close(code?: number, reason?: string): void;
+  onMessage(listener: (data: Buffer, isBinary: boolean) => void): void;
+  onClose(listener: () => void): void;
 }
 
 /**
  * The page server, as a channel uses it: one path of its own, which people's platforms reach at the page server's
- * public address.
+ * public address, and an optional local-only mount strictly on 127.0.0.1 (never exposed through Quick Tunnel).
  */
 export interface ChannelHttp {
   /** Serve requests to this channel's path with handler, until close. Gives the path, such as /channel/<bot>/<channel>. */
   serve(handler: (request: ChannelRequest) => Promise<ChannelResponse>): { readonly path: string; close(): void };
   /** settings.json's publicUrl, if one is set. */
   publicUrl(): string | undefined;
+  /**
+   * Mount a local-only HTTP + WebSocket endpoint under /chat/<bot>/<channel>/ (and /chat/ for the primary local
+   * channel). Strictly limited to 127.0.0.1 direct requests; never exposed via Quick Tunnel or publicUrl.
+   */
+  serveLocal?(handlers: {
+    readonly checkAuth: (request: ChannelRequest) => boolean;
+    readonly http: (request: ChannelRequest) => Promise<ChannelResponse>;
+    readonly ws?: (socket: ChannelSocket, request: ChannelRequest) => void | Promise<void>;
+  }): { readonly path: string; readonly url: () => string | undefined; readonly publicHosts: () => string[]; close(): void };
 }

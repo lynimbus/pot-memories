@@ -14,6 +14,7 @@ import { mcpCommand } from "./mcp.ts";
 import { pageCommand } from "./pages.ts";
 import * as ServiceLayer from "./service.ts";
 import { traceCommand } from "./trace.ts";
+import { webCommand } from "./web.ts";
 
 // pots: one command for people and for the bots. People set up and run bots (init, chat, service, status); bots and
 // their scripts act in their channels (send, react, call, wake, routine, form, context, turn-page, children). Each
@@ -46,7 +47,11 @@ const status = Command.make("status", {}, () =>
     yield* Console.log(`home: ${POTS_HOME}`);
     yield* Console.log(`gateway: ${pid === undefined ? "not running" : `running (process ${pid})`}`);
     yield* Console.log(`service: ${service.installed() ? `installed (${service.kind})` : "not installed"}`);
-    yield* Console.log(yield* pageServerLine(pid !== undefined));
+    const pageStatus = yield* pageServerStatus(pid !== undefined);
+    yield* Console.log(pageStatus.line);
+    for (const web of pageStatus.web) {
+      if (web.url) yield* Console.log(`web (${web.bot}/${web.channel}): ${web.url} (run pots web --bot ${web.bot} --open)`);
+    }
     for (const id of listBots()) {
       const line = yield* control(id, "GET", "/status").pipe(
         Effect.map((result) => {
@@ -74,8 +79,8 @@ const status = Command.make("status", {}, () =>
   }),
 ).pipe(Command.withDescription("Show the gateway, the service and each bot."));
 
-/** The page server's line: asked of the first bot that answers, since the gateway has no endpoint of its own. */
-const pageServerLine = (gatewayRuns: boolean) =>
+/** The page server's line and local web mounts: asked of the first bot that answers, since the gateway has no endpoint of its own. */
+const pageServerStatus = (gatewayRuns: boolean) =>
   Effect.gen(function* () {
     const { describePageServer } = yield* Effect.promise(() => import("../pages/host.ts"));
     const { readSettings } = yield* Effect.promise(() => import("../pages/settings.ts"));
@@ -89,10 +94,13 @@ const pageServerLine = (gatewayRuns: boolean) =>
     if (gatewayRuns) {
       for (const id of listBots()) {
         const status = yield* control(id, "GET", "/page/server").pipe(Effect.option);
-        if (Option.isSome(status)) return describePageServer(status.value as Parameters<typeof describePageServer>[0], kept);
+        if (Option.isSome(status)) {
+          const parsed = status.value as Parameters<typeof describePageServer>[0];
+          return { line: describePageServer(parsed, kept), web: parsed?.web ?? [] };
+        }
       }
     }
-    return describePageServer(undefined, kept);
+    return { line: describePageServer(undefined, kept), web: [] };
   });
 
 const serviceInstall = Command.make(
@@ -150,7 +158,7 @@ const admin = Command.make("admin").pipe(
 
 const pots = Command.make("pots").pipe(
   Command.withDescription("Pots (pi-durable-bot): AI coworkers that live on this computer and work in your chat apps."),
-  Command.withSubcommands([initCommand, loginCommand, mcpCommand, chatCommand, start, status, service, botCommand, traceCommand, ...agentCommands, pageCommand, admin]),
+  Command.withSubcommands([initCommand, loginCommand, mcpCommand, chatCommand, webCommand, start, status, service, botCommand, traceCommand, ...agentCommands, pageCommand, admin]),
 );
 
 /**

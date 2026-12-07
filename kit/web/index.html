@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d7466">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>Pots</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./web.css">
+</head>
+<body>
+  <div id="auth-gate" class="auth-gate" hidden>
+    <form id="auth-form" class="auth-card">
+      <div class="auth-brand">
+        <img src="./icon.svg" alt="" width="28" height="28">
+        <div>
+          <h1>Pots</h1>
+          <p class="muted">Local Web Chat · 127.0.0.1</p>
+        </div>
+      </div>
+      <p class="auth-desc">输入本地访问令牌以解锁对话与记忆视图（可通过 <code>pots web</code> 获取）。</p>
+      <label class="auth-label" for="auth-token">Access Token</label>
+      <input id="auth-token" class="input" type="password" autocomplete="off" placeholder="粘贴本地令牌…" required>
+      <div id="auth-error" class="auth-error" hidden></div>
+      <button class="btn btn-primary auth-submit" type="submit">连接</button>
+    </form>
+  </div>
+
+  <div id="app" class="app" hidden>
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="status-dot" id="conn-dot" data-state="connecting" title="连接状态"></span>
+        <div class="bot-identity">
+          <span class="bot-name" id="bot-name">Pots</span>
+          <span class="bot-sub" id="bot-sub">本地常驻 · 127.0.0.1</span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <div class="seg" role="group" aria-label="对话范围">
+          <button type="button" class="seg-btn is-active" id="scope-web" data-scope="web">当前会话</button>
+          <button type="button" class="seg-btn" id="scope-all" data-scope="all">全渠道日志</button>
+        </div>
+        <button type="button" class="icon-btn" id="notify-btn" title="桌面通知">
+          <span class="btn-label" id="notify-label">通知</span>
+        </button>
+        <button type="button" class="icon-btn" id="theme-btn" title="切换外观（跟随系统 / 浅色 / 深色）">
+          <span class="btn-label" id="theme-label">系统</span>
+        </button>
+        <button type="button" class="icon-btn" id="drawer-toggle" aria-expanded="false" aria-controls="memory-drawer">
+          <span class="btn-label">记忆与状态</span>
+          <span class="pill-count" id="pending-badge" hidden>0</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="workspace" id="workspace">
+      <main class="chat-pane" id="chat-pane">
+        <div class="timeline-scroll" id="timeline-scroll">
+          <div class="timeline-inner" id="timeline-inner">
+            <div class="load-older-wrap" id="load-older-wrap" hidden>
+              <button type="button" class="btn btn-ghost btn-sm" id="load-older-btn">加载更早消息</button>
+            </div>
+            <div id="empty-state" class="empty-state" hidden>
+              <img src="./icon.svg" alt="" width="36" height="36">
+              <h2 id="empty-title">随时开始</h2>
+              <p class="muted">这是你与个人总管家的单一持续对话，与 Telegram 等其他渠道共享同一份长期记忆与任务状态。</p>
+            </div>
+            <div id="messages" class="messages" aria-live="polite"></div>
+            <div id="working-indicator" class="working-indicator" hidden>
+              <span class="working-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+              <span class="working-text" id="working-text">正在思考与处理…</span>
+            </div>
+          </div>
+        </div>
+
+        <button type="button" class="jump-latest" id="jump-latest" hidden>回到底部</button>
+
+        <footer class="composer-dock">
+          <div class="composer-box" id="composer-box">
+            <div class="pending-files" id="pending-files" hidden></div>
+            <div class="composer-row">
+              <input id="file-input" type="file" multiple hidden>
+              <button type="button" class="attach-btn" id="attach-btn" title="上传或粘贴图片与文件">+</button>
+              <textarea
+                id="composer-input"
+                class="composer-input"
+                rows="1"
+                placeholder="给它派活、直接粘贴截图，或按 Enter 发送…"
+              ></textarea>
+              <button type="button" class="send-btn" id="send-btn" title="发送 (Enter)" disabled>↑</button>
+            </div>
+          </div>
+        </footer>
+      </main>
+
+      <aside class="memory-drawer" id="memory-drawer" aria-label="记忆与状态抽屉" hidden>
+        <div class="drawer-header">
+          <div>
+            <h2>记忆与状态</h2>
+            <p class="muted" id="drawer-model-line">读取中…</p>
+          </div>
+          <div class="drawer-header-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="memory-refresh-btn">刷新</button>
+            <button type="button" class="btn btn-ghost btn-sm drawer-close-btn" id="drawer-close-btn" aria-label="关闭抽屉">×</button>
+          </div>
+        </div>
+
+        <div class="drawer-scroll">
+          <section class="mem-section">
+            <div class="mem-section-head">
+              <h3>提炼与运行状态</h3>
+              <button type="button" class="btn btn-primary btn-sm" id="distill-btn">立即 Distill</button>
+            </div>
+            <div class="stat-grid" id="distill-stats">
+              <div class="stat-item"><span class="stat-label">上次提炼</span><strong id="distill-last">—</strong></div>
+              <div class="stat-item"><span class="stat-label">待提炼消息</span><strong id="distill-pending">0</strong></div>
+              <div class="stat-item"><span class="stat-label">上次整理</span><strong id="tidy-last">—</strong></div>
+              <div class="stat-item"><span class="stat-label">上下文</span><strong id="ctx-usage">—</strong></div>
+            </div>
+            <p class="mem-feedback" id="distill-feedback" hidden></p>
+          </section>
+
+          <section class="mem-section">
+            <div class="mem-section-head">
+              <h3>长期画像 · profile.md</h3>
+              <span class="budget-tag" id="profile-budget">0 / 2800</span>
+            </div>
+            <div class="budget-bar"><div class="budget-fill" id="profile-bar"></div></div>
+            <div class="mem-body" id="profile-content"></div>
+          </section>
+
+          <section class="mem-section">
+            <div class="mem-section-head">
+              <h3>近 7 天滑动摘要 · rolling-7d.md</h3>
+              <span class="budget-tag" id="rolling-budget">0 / 3800</span>
+            </div>
+            <div class="budget-bar"><div class="budget-fill" id="rolling-bar"></div></div>
+            <div class="mem-body" id="rolling-content"></div>
+          </section>
+
+          <section class="mem-section">
+            <div class="mem-section-head">
+              <h3>索引状态 · MEMORY.md</h3>
+              <span class="budget-tag" id="index-summary">—</span>
+            </div>
+            <div class="mem-body" id="index-content"></div>
+          </section>
+
+          <section class="mem-section">
+            <div class="mem-section-head">
+              <h3>冷历史检索 · FTS5</h3>
+              <span class="budget-tag">只读</span>
+            </div>
+            <form id="cold-form" class="cold-form">
+              <input id="cold-query" class="input input-sm" type="search" placeholder="搜索历史对话关键词或短语…">
+              <div class="cold-filters">
+                <input id="cold-since" class="input input-xs" type="text" placeholder="起始日期 YYYY-MM-DD" aria-label="起始日期">
+                <input id="cold-until" class="input input-xs" type="text" placeholder="结束日期 YYYY-MM-DD" aria-label="结束日期">
+                <button type="submit" class="btn btn-sm" id="cold-search-btn">检索</button>
+              </div>
+            </form>
+            <div class="cold-results" id="cold-results">
+              <p class="muted small-note">直接检索 bot.sqlite 的 FTS5 冷历史索引，不会唤醒或打扰助手。</p>
+            </div>
+          </section>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <div id="lightbox" class="lightbox" hidden>
+    <button type="button" class="lightbox-close" id="lightbox-close" aria-label="关闭预览">×</button>
+    <img id="lightbox-img" alt="">
+  </div>
+
+  <script src="./web.js" defer></script>
+</body>
+</html>

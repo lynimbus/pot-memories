@@ -4,7 +4,7 @@ import type { ChannelHttp, ChannelRequest, ChannelResponse } from "../core/chann
 import type { Print } from "../gateway/config.ts";
 import { ensureCloudflared } from "./cloudflared.ts";
 import { readSettings, writeSetting } from "./settings.ts";
-import { PageRequests } from "./server.ts";
+import { type LocalMount, PageRequests } from "./server.ts";
 import { type BotPages, PAGE_DAYS } from "./store.ts";
 import { QuickTunnel, stopLeftoverTunnel, type TunnelOptions } from "./tunnel.ts";
 
@@ -50,6 +50,8 @@ export interface PageServerStatus {
   via?: Via;
   address?: string;
   tunnel?: ReturnType<QuickTunnel["status"]>;
+  /** Local-only web chat mounts on 127.0.0.1 (never exposed through publicUrl or Quick Tunnel). */
+  web?: { readonly bot: string; readonly channel: string; readonly path: string; readonly url?: string }[];
 }
 
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
@@ -59,6 +61,8 @@ export class PageHost {
   readonly #bots = new Map<string, BotPages>();
   /** The paths channels serve, with their handlers. */
   readonly #channels = new Map<string, (request: ChannelRequest) => Promise<ChannelResponse>>();
+  /** Local-only chat mounts under /chat/<bot>/<channel>/ (and /chat/ for the primary one). */
+  readonly #localMounts = new Map<string, LocalMount>();
   readonly #requests: PageRequests;
   #server: Server | undefined;
   #port: number | undefined;
@@ -73,7 +77,9 @@ export class PageHost {
       bots: () => this.#bots.values(),
       quickTunnel: () => this.#quickTunnel(),
       publicHosts: () => this.#publicHosts(),
+      port: () => this.#port,
       channelRoute: (path) => this.#channels.get(path),
+      localRoute: (path) => this.#findLocalMount(path),
       kitDir: options.kitDir ?? KIT_DIR,
       print: options.print,
     });
@@ -103,9 +109,11 @@ export class PageHost {
     }
   }
 
-  /** The page server as one channel of a bot uses it: the path /channel/<bot>/<channel>. */
+  /** The page server as one channel of a bot uses it: the path /channel/<bot>/<channel>, plus local-only /chat/. */
   channelHttp(bot: string, channel: string): ChannelHttp {
     const path = `/channel/${encodeURIComponent(bot)}/${encodeURIComponent(channel)}`;
+    const localKey = `${bot}/${channel}`;
+    const localPath = `/chat/${encodeURIComponent(bot)}/${encodeURIComponent(channel)}`;
     return {
       serve: (handler) => {
         this.#channels.set(path, handler);
@@ -123,7 +131,32 @@ export class PageHost {
           return undefined;
         }
       },
+      serveLocal: (handlers) => {
+        const mount: LocalMount = { bot, channel, basePath: localPath, ...handlers };
+        this.#localMounts.set(localKey, mount);
+        return {
+          path: localPath,
+          url: () => (this.#port === undefined ? undefined : `http://127.0.0.1:${this.#port}${localPath}/`),
+          publicHosts: () => this.#publicHosts(),
+          close: () => {
+            if (this.#localMounts.get(localKey) === mount) this.#localMounts.delete(localKey);
+          },
+        };
+      },
     };
+  }
+
+  #findLocalMount(path: string): { readonly basePath: string; readonly mount: LocalMount } | undefined {
+    for (const mount of this.#localMounts.values()) {
+      if (path === mount.basePath || path.startsWith(`${mount.basePath}/`)) {
+        return { basePath: mount.basePath, mount };
+      }
+    }
+    const primary = this.#localMounts.values().next().value;
+    if (primary && (path === "/chat" || path.startsWith("/chat/"))) {
+      return { basePath: "/chat", mount: primary };
+    }
+    return undefined;
   }
 
   register(bot: BotPages): void {
@@ -401,6 +434,12 @@ export class PageHost {
     } catch (error) {
       problem ??= error instanceof Error ? error.message : String(error);
     }
+    const web = [...this.#localMounts.values()].map((mount) => ({
+      bot: mount.bot,
+      channel: mount.channel,
+      path: `${mount.basePath}/`,
+      ...(this.#port === undefined ? {} : { url: `http://127.0.0.1:${this.#port}${mount.basePath}/` }),
+    }));
     return {
       ...(this.#port === undefined ? {} : { port: this.#port }),
       listening: this.#server !== undefined,
@@ -408,6 +447,7 @@ export class PageHost {
       ...(via ? { via } : {}),
       ...(address ? { address } : {}),
       ...(this.#tunnel ? { tunnel: this.#tunnel.status() } : {}),
+      ...(web.length > 0 ? { web } : {}),
     };
   }
 }

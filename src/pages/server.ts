@@ -9,7 +9,7 @@ import { contentType, openFile, pageFolder, pathSegments, type Resolved } from "
 import { LOGIN_COOKIE, LOGIN_MINUTES } from "./login.ts";
 import { renderLoginEnded, renderLoginPage } from "./login-page.ts";
 import { renderFailed, renderNotFound, renderSecretExpired, renderSecretForm, renderSecretSaved, renderSecretUsed, SECRET_PAGE_HEADERS } from "./secret-page.ts";
-import type { ChannelRequest, ChannelResponse } from "../core/channel.ts";
+import type { ChannelRequest, ChannelResponse, ChannelSocket } from "../core/channel.ts";
 import type { BotPages, OpenedLink } from "./store.ts";
 
 // The page server's routes, on 127.0.0.1 only; people reach it through the public address:
@@ -51,10 +51,25 @@ const LOGIN_PATH = new RegExp(`^/g/(${TOKEN})(/.*)?$`);
 const CHANNEL_PATH = /^\/channel\/[^/]+\/[^/]+$/;
 /** The largest request a chat platform sends a channel: Meta's WhatsApp webhooks are up to 3 MB. */
 const MAX_CHANNEL_BODY = 4 * 1024 * 1024;
+/** The largest request a local web chat sends (10 MB attachment base64 + metadata). */
+const MAX_LOCAL_CHAT_BODY = 16 * 1024 * 1024;
+/** Headers added by Cloudflare Quick Tunnel, Tailscale Funnel, or other proxies; local chat rejects all of them. */
+const PROXY_HEADERS = ["cf-ray", "cf-connecting-ip", "cf-visitor", "cf-ipcountry", "cdn-loop", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "forwarded", "via"] as const;
+const LOOPBACK_REMOTE = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+const LOOPBACK_HOST = new Set(["127.0.0.1", "localhost", "[::1]"]);
 /** The largest message a desktop page's browser sends; noVNC's are small, a pasted text the largest. */
 const MAX_SOCKET_MESSAGE = 4 * 1024 * 1024;
 /** Tokens found, by the bot they belong to, so a request asks one bot's database, not all. */
 const CACHE_LIMIT = 10_000;
+
+export interface LocalMount {
+  readonly bot: string;
+  readonly channel: string;
+  readonly basePath: string;
+  readonly checkAuth: (request: ChannelRequest) => boolean;
+  readonly http: (request: ChannelRequest) => Promise<ChannelResponse>;
+  readonly ws?: (socket: ChannelSocket, request: ChannelRequest) => void | Promise<void>;
+}
 
 export interface PageServerHost {
   /** The bots that run now. */
@@ -63,8 +78,12 @@ export interface PageServerHost {
   quickTunnel(): boolean;
   /** The hosts people reach the page server at now (publicUrl's, the Quick Tunnel's), for the desktop page's origin checks. */
   publicHosts(): string[];
+  /** The port the page server listens on, once started. */
+  port(): number | undefined;
   /** The handler a channel serves at this path, if one does. */
   channelRoute(path: string): ((request: ChannelRequest) => Promise<ChannelResponse>) | undefined;
+  /** The local-only chat mount for a /chat* path, if one matches. */
+  localRoute(path: string): { readonly basePath: string; readonly mount: LocalMount } | undefined;
   /** The kit folder shipped with Pots. */
   readonly kitDir: string;
   readonly print: Print;
@@ -123,8 +142,45 @@ export class PageRequests {
     const login = LOGIN_PATH.exec(path);
     if (login) return this.#login(request, response, login[1]!, login[2], query);
     if (path.startsWith("/__pots/kit/")) return this.#kit(request, response, path.slice("/__pots/kit/".length));
+    if (path === "/chat" || path.startsWith("/chat/")) return this.#localChat(request, response, path, query);
     if (CHANNEL_PATH.test(path)) return this.#channel(request, response, path);
     return text(response, 404, "Not found.");
+  }
+
+  /**
+   * Local-only chat UI, API and attachments: strictly 127.0.0.1 direct connections only, never exposed via Quick
+   * Tunnel or reverse proxies.
+   */
+  async #localChat(request: IncomingMessage, response: ServerResponse, path: string, query: string): Promise<void> {
+    const method = request.method ?? "GET";
+    if (!this.#isLocalDirect(request, false, method !== "GET" && method !== "HEAD" || path.includes("/api/"))) {
+      return text(response, 403, "Forbidden.");
+    }
+    const found = this.#host.localRoute(path);
+    if (!found) return text(response, 404, "Not found.");
+    const sub = path.slice(found.basePath.length);
+    if (sub === "") {
+      return method === "GET" || method === "HEAD" ? redirect(response, `${found.basePath.split("/").pop()}/${query}`) : text(response, 404, "Not found.");
+    }
+    const body = await readBody(request, MAX_LOCAL_CHAT_BODY);
+    if (!body) return text(response, 413, "Too large.");
+    const answer = await found.mount.http({ method, headers: request.headers, body, url: `${sub}${query}` });
+    if (answer.headers) {
+      for (const [name, value] of Object.entries(answer.headers)) response.setHeader(name, value);
+    }
+    if (answer.raw !== undefined) {
+      if (!response.hasHeader("cache-control")) response.setHeader("cache-control", "no-store");
+      response.writeHead(answer.status);
+      response.end(method === "HEAD" ? undefined : answer.raw);
+      return;
+    }
+    if (answer.text !== undefined) return text(response, answer.status, answer.text);
+    if (answer.body === undefined) {
+      response.writeHead(answer.status, { "cache-control": "no-store" });
+      response.end();
+      return;
+    }
+    json(response, answer.status, answer.body);
   }
 
   /** A request from a chat platform to a channel that serves this path. The channel checks who sent it. */
@@ -156,7 +212,32 @@ export class PageRequests {
     const refuse = (status: string) => {
       socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     };
-    const token = DESKTOP_SOCKET.exec((request.url ?? "/").split("?")[0]!)?.[1];
+    const path = (request.url ?? "/").split("?")[0]!;
+    if (path.startsWith("/chat/")) {
+      if (!this.#isLocalDirect(request, true, true)) return refuse("403 Forbidden");
+      const found = this.#host.localRoute(path);
+      const sub = found ? path.slice(found.basePath.length) : "";
+      if (!found || !found.mount.ws || sub !== "/ws") return refuse("404 Not Found");
+      const req: ChannelRequest = { method: request.method ?? "GET", headers: request.headers, body: Buffer.alloc(0), url: `${sub}${(request.url ?? "").includes("?") ? (request.url ?? "").slice((request.url ?? "").indexOf("?")) : ""}` };
+      if (!found.mount.checkAuth(req)) return refuse("401 Unauthorized");
+      this.#sockets.handleUpgrade(request, socket, head, (ws) => {
+        ws.on("error", () => {});
+        const channelSocket: ChannelSocket = {
+          send: (data) => {
+            if (ws.readyState === ws.OPEN) ws.send(data);
+          },
+          close: (code, reason) => ws.close(code, reason),
+          onMessage: (listener) => ws.on("message", (data, isBinary) => listener(Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer), isBinary)),
+          onClose: (listener) => ws.on("close", () => listener()),
+        };
+        Promise.resolve(found.mount.ws!(channelSocket, req)).catch((error: unknown) => {
+          this.#host.print("local chat socket failed", { error: error instanceof Error ? error.message : String(error) });
+          ws.terminate();
+        });
+      });
+      return;
+    }
+    const token = DESKTOP_SOCKET.exec(path)?.[1];
     if (!token) return refuse("404 Not Found");
     if (!this.#sameSite(request)) return refuse("403 Forbidden");
     const bot = await this.#desktopOwner(token);
@@ -171,6 +252,44 @@ export class PageRequests {
         ws.terminate();
       });
     });
+  }
+
+  /**
+   * Verify that a request came directly from this machine over loopback, never via Quick Tunnel, Tailscale Funnel,
+   * reverse proxy, or a cross-origin page.
+   */
+  #isLocalDirect(request: IncomingMessage, requireOrigin: boolean, checkFetchSite: boolean): boolean {
+    const remote = request.socket.remoteAddress;
+    if (!remote || !LOOPBACK_REMOTE.has(remote)) return false;
+    for (const header of PROXY_HEADERS) if (request.headers[header] !== undefined) return false;
+    const rawHost = request.headers.host;
+    if (!rawHost) return false;
+    let hostUrl: URL;
+    try {
+      hostUrl = new URL(`http://${rawHost}`);
+    } catch {
+      return false;
+    }
+    if (hostUrl.username || hostUrl.password || !LOOPBACK_HOST.has(hostUrl.hostname.toLowerCase())) return false;
+    const port = this.#host.port();
+    if (port !== undefined && hostUrl.port !== String(port)) return false;
+    const origin = request.headers.origin;
+    if (requireOrigin && !origin) return false;
+    if (origin !== undefined) {
+      let originUrl: URL;
+      try {
+        originUrl = new URL(origin);
+      } catch {
+        return false;
+      }
+      if (originUrl.protocol !== "http:" || !LOOPBACK_HOST.has(originUrl.hostname.toLowerCase())) return false;
+      if (originUrl.host.toLowerCase() !== rawHost.toLowerCase()) return false;
+    }
+    if (checkFetchSite) {
+      const fetchSite = request.headers["sec-fetch-site"];
+      if (typeof fetchSite === "string" && fetchSite !== "same-origin" && fetchSite !== "none") return false;
+    }
+    return true;
   }
 
   /** The bot whose desktop link has this token. */
